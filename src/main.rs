@@ -32,7 +32,7 @@ extern "C" fn main(argc: i32, argv: *const *const i8) -> i32 {
     let src_path = path::absolute(src_folder).unwrap_or_else(|_| src_folder.to_path_buf());
 
     if !src_folder.exists() {
-        println!("-- Папка ./mods не найдена. Создать папку?");
+        println!("-- Папка {} не найдена. Создать папку?", src_folder.display());
 
         let mut buf = [0u8; 64];
 
@@ -63,10 +63,10 @@ extern "C" fn main(argc: i32, argv: *const *const i8) -> i32 {
                     return MOD_FOLDER_CREAT_ERR;
                 }
                 clear_screen();
-                println!("-- Папка ./mods создана успешно!");
+                println!("-- Папка {} создана успешно!", src_folder.display());
                 break;
             } else if input.eq_ignore_ascii_case(b"n") || input.eq_ignore_ascii_case(b"no") {
-                println!("-- Папка ./mods нужна для работы программы.");
+                println!("-- Папка с модами нужна для работы программы.");
                 wait_for_exit();
                 return 0;
             } else {
@@ -272,6 +272,7 @@ fn file_len(path: &Path) -> Option<u64> {
     fs::metadata(path).ok().map(|m| m.len())
 }
 
+#[inline(always)]
 fn clear_screen() {
     println!("\x1b[2J\x1b[1;1H");
 }
