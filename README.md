@@ -24,8 +24,17 @@
 
 Можно указать собственный путь к хранилищу модов через командную строку.
 
-Пример:
+### Примеры:
 
+Абсолютный путь:
 ```cmd
-mod_manager.exe "D:\MyMods\GGST"
+mod_manager.exe D:\MyMods\GGST
+```
+Относительный путь:
+```cmd
+mod_manager.exe mods
+```
+Путь с пробелом:
+```cmd
+mod_manager.exe "mod folder"
 ```
