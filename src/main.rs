@@ -33,7 +33,7 @@ extern "C" fn main(argc: i32, argv: *const *const i8) -> i32 {
 
     if !src_folder.exists() {
         println!("-- Папка ./mods не найдена. Создать папку?");
-        
+
         let mut buf = [0u8; 64];
 
         loop {
@@ -56,7 +56,8 @@ extern "C" fn main(argc: i32, argv: *const *const i8) -> i32 {
                 if let Err(e) = fs::create_dir_all(src_folder) {
                     eprintln!(
                         "-- Не удалось создать папку mods менеджера в {}: {}",
-                        src_folder.display(), e.raw_os_error().unwrap_or(-1)
+                        src_folder.display(),
+                        e.raw_os_error().unwrap_or(-1)
                     );
                     wait_for_exit();
                     return MOD_FOLDER_CREAT_ERR;
@@ -95,7 +96,8 @@ extern "C" fn main(argc: i32, argv: *const *const i8) -> i32 {
     if let Err(e) = fs::create_dir_all(&dest_folder) {
         eprintln!(
             "-- Не удалось создать папку ~mods игры в папке {}: {}",
-            paks_folder.display(), e.raw_os_error().unwrap_or(-1)
+            paks_folder.display(),
+            e.raw_os_error().unwrap_or(-1)
         );
         wait_for_exit();
         return GAME_MOD_FOLDER_CREAT_ERR;
@@ -119,134 +121,144 @@ extern "C" fn main(argc: i32, argv: *const *const i8) -> i32 {
         return BAD_SIG;
     }
 
-    let mut mod_paths = Vec::new();
+    'reload: loop {
+        let mut mod_paths = Vec::new();
 
-    if let Ok(entries) = fs::read_dir(src_folder) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_file() && is_pak(&path) {
-                mod_paths.push(path);
+        if let Ok(entries) = fs::read_dir(src_folder) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_file() && is_pak(&path) {
+                    mod_paths.push(path);
+                }
             }
         }
-    }
 
-    if let Ok(entries) = fs::read_dir(&dest_folder) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_file()
-                && is_pak(&path)
-                && let Some(file_name) = path.file_name()
-            {
-                let trans_path = src_folder.join(file_name);
-                if !mod_paths.contains(&trans_path) {
-                    match fs::copy(&path, &trans_path) {
-                        Ok(byte_count) => {
-                            println!(
-                                "-- Из игры скопирован мод {}, которого не было в менеджере ({byte_count} байт).",
-                                file_name.display()
-                            );
-                            mod_paths.push(trans_path);
-                        }
-                        Err(e) => {
-                            eprintln!(
-                                "-- Не удалось скопировать из игры мод {}, которого не было в менеджере: {}.",
-                                file_name.display(), e.raw_os_error().unwrap_or(-1)
-                            );
+        if let Ok(entries) = fs::read_dir(&dest_folder) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_file()
+                    && is_pak(&path)
+                    && let Some(file_name) = path.file_name()
+                {
+                    let trans_path = src_folder.join(file_name);
+                    if !mod_paths.contains(&trans_path) {
+                        match fs::copy(&path, &trans_path) {
+                            Ok(byte_count) => {
+                                println!(
+                                    "-- Из игры скопирован мод {}, которого не было в менеджере ({byte_count} байт).",
+                                    file_name.display()
+                                );
+                                mod_paths.push(trans_path);
+                            }
+                            Err(e) => {
+                                eprintln!(
+                                    "-- Не удалось скопировать из игры мод {}, которого не было в менеджере: {}.",
+                                    file_name.display(),
+                                    e.raw_os_error().unwrap_or(-1)
+                                );
+                            }
                         }
                     }
                 }
             }
         }
-    }
 
-    if mod_paths.is_empty() {
-        println!(
-            "-- Нет модов ни в игре, ни в менеджере.\n  -- Папка менеджера: {}\n  -- Папка игры: {}",
-            src_path.display(),
-            dest_folder.display()
-        );
-        wait_for_exit();
-        return NO_MODS;
-    }
+        if mod_paths.is_empty() {
+            println!(
+                "-- Нет модов ни в игре, ни в менеджере.\n  -- Папка менеджера: {}\n  -- Папка игры: {}",
+                src_path.display(),
+                dest_folder.display()
+            );
+            wait_for_exit();
+            return NO_MODS;
+        }
 
-    let mut actives = Vec::with_capacity(mod_paths.len());
-    let mut dest_paths = Vec::with_capacity(mod_paths.len());
-    let mut sig_paths = Vec::with_capacity(mod_paths.len());
-    let mut input = String::new();
+        let mut actives = Vec::with_capacity(mod_paths.len());
+        let mut dest_paths = Vec::with_capacity(mod_paths.len());
+        let mut sig_paths = Vec::with_capacity(mod_paths.len());
+        let mut input = String::new();
 
-    loop {
-        actives.clear();
-        dest_paths.clear();
-        sig_paths.clear();
+        loop {
+            actives.clear();
+            dest_paths.clear();
+            sig_paths.clear();
 
-        for (i, mod_path) in mod_paths.iter().enumerate() {
-            let file_name = mod_path.file_name().unwrap();
-            let dest_p = dest_folder.join(file_name);
-            let sig_p = dest_folder.join(mod_path.with_extension("sig").file_name().unwrap());
+            for (i, mod_path) in mod_paths.iter().enumerate() {
+                let file_name = mod_path.file_name().unwrap();
+                let dest_p = dest_folder.join(file_name);
+                let sig_p = dest_folder.join(mod_path.with_extension("sig").file_name().unwrap());
 
-            let active =
-                dest_p.is_file() && sig_p.is_file() && file_len(&dest_p) == file_len(mod_path);
+                let active =
+                    dest_p.is_file() && sig_p.is_file() && file_len(&dest_p) == file_len(mod_path);
 
-            let status = if active {
-                "Активен"
-            } else {
-                "Неактивен"
+                let status = if active {
+                    "Активен"
+                } else {
+                    "Неактивен"
+                };
+                println!("{}. {} --- {status}", i + 1, file_name.display());
+
+                actives.push(active);
+                dest_paths.push(dest_p);
+                sig_paths.push(sig_p);
+            }
+
+            let n = loop {
+                print!("Номер мода (Ctrl+R + Enter - обновить): ");
+                io::stdout().flush().unwrap();
+
+                input.clear();
+                if io::stdin().read_line(&mut input).is_err() {
+                    return READ_ERR;
+                }
+
+                let trimmed = input.trim();
+
+                if trimmed == "\x12" {
+                    clear_screen();
+                    continue 'reload;
+                }
+
+                match trimmed.parse::<usize>() {
+                    Ok(num) if num >= 1 && num <= mod_paths.len() => break num - 1,
+                    Ok(_) => println!("Нужно число из диапазона!"),
+                    Err(_) => println!("Ошибка! Нужно ввести именно число. Попробуйте еще раз."),
+                }
             };
-            println!("{}. {} --- {status}", i + 1, file_name.display());
 
-            actives.push(active);
-            dest_paths.push(dest_p);
-            sig_paths.push(sig_p);
-        }
+            let mut errors = Vec::new();
 
-        let n = loop {
-            print!("Номер мода: ");
-            io::stdout().flush().unwrap();
-
-            input.clear();
-            if io::stdin().read_line(&mut input).is_err() {
-                return READ_ERR;
+            if actives[n] {
+                if let Err(e) = fs::remove_file(&dest_paths[n]) {
+                    errors.push(format!(
+                        "Не удалось удалить {}: {e}",
+                        dest_paths[n].display()
+                    ));
+                }
+                if let Err(e) = fs::remove_file(&sig_paths[n]) {
+                    errors.push(format!(
+                        "Не удалось удалить {}: {e}",
+                        sig_paths[n].display()
+                    ));
+                }
+            } else {
+                if let Err(e) = fs::copy(&mod_paths[n], &dest_paths[n]) {
+                    let name = mod_paths[n].file_name().unwrap_or(mod_paths[n].as_os_str());
+                    errors.push(format!(
+                        "Pak не скопировался в ~mods игры {}: {e}",
+                        name.display()
+                    ));
+                }
+                if let Err(e) = fs::copy(&sig_path, &sig_paths[n]) {
+                    errors.push(format!("Sig не скопировался в ~mods игры: {e}"));
+                }
             }
 
-            match input.trim().parse::<usize>() {
-                Ok(num) if num >= 1 && num <= mod_paths.len() => break num - 1,
-                Ok(_) => println!("Нужно число из диапазона!"),
-                Err(_) => println!("Ошибка! Нужно ввести именно число. Попробуйте еще раз."),
-            }
-        };
+            clear_screen();
 
-        let mut errors = Vec::new();
-
-        if actives[n] {
-            if let Err(e) = fs::remove_file(&dest_paths[n]) {
-                errors.push(format!(
-                    "Не удалось удалить {}: {e}",
-                    dest_paths[n].display()
-                ));
+            for err in errors {
+                eprintln!("{err}");
             }
-            if let Err(e) = fs::remove_file(&sig_paths[n]) {
-                errors.push(format!(
-                    "Не удалось удалить {}: {e}",
-                    sig_paths[n].display()
-                ));
-            }
-        } else {
-            if let Err(e) = fs::copy(&mod_paths[n], &dest_paths[n]) {
-                let name = mod_paths[n].file_name().unwrap_or(mod_paths[n].as_os_str());
-                errors.push(format!(
-                    "Pak не скопировался в ~mods игры {}: {e}",
-                    name.display()
-                ));
-            }
-            if let Err(e) = fs::copy(&sig_path, &sig_paths[n]) {
-                errors.push(format!("Sig не скопировался в ~mods игры: {e}"));
-            }
-        }
-
-        clear_screen();
-
-        for err in errors {
-            eprintln!("{err}");
         }
     }
 }
