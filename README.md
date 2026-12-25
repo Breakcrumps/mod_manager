@@ -28,13 +28,13 @@
 
 Абсолютный путь:
 ```cmd
-mod_manager.exe D:\MyMods\GGST
+mod_manager D:\MyMods\GGST
 ```
 Относительный путь:
 ```cmd
-mod_manager.exe mods
+mod_manager mods
 ```
 Путь с пробелом:
 ```cmd
-mod_manager.exe "mod folder"
+mod_manager "mod folder"
 ```
