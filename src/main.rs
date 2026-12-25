@@ -18,6 +18,13 @@ const NO_SIG: i32 = 5i32;
 const BAD_SIG: i32 = 6i32;
 const NO_MODS: i32 = 7i32;
 
+#[derive(PartialEq)]
+enum InputType {
+    Idx(usize),
+    All,
+    None,
+}
+
 #[unsafe(no_mangle)]
 extern "C" fn main(argc: i32, argv: *const *const i8) -> i32 {
     let src_folder = if argc < 2 {
@@ -32,7 +39,10 @@ extern "C" fn main(argc: i32, argv: *const *const i8) -> i32 {
     let src_path = path::absolute(src_folder).unwrap_or_else(|_| src_folder.to_path_buf());
 
     if !src_folder.exists() {
-        println!("-- Папка {} не найдена. Создать папку?", src_folder.display());
+        println!(
+            "-- Папка {} не найдена. Создать папку?",
+            src_folder.display()
+        );
 
         let mut buf = [0u8; 64];
 
@@ -192,9 +202,9 @@ extern "C" fn main(argc: i32, argv: *const *const i8) -> i32 {
                     dest_p.is_file() && sig_p.is_file() && file_len(&dest_p) == file_len(mod_path);
 
                 let status = if active {
-                    "Активен"
+                    "\x1b[32mАктивен\x1b[0m"
                 } else {
-                    "Неактивен"
+                    "\x1b[90mНеактивен\x1b[0m"
                 };
                 println!("{}. {} --- {status}", i + 1, file_name.display());
 
@@ -203,8 +213,16 @@ extern "C" fn main(argc: i32, argv: *const *const i8) -> i32 {
                 sig_paths.push(sig_p);
             }
 
-            let n = loop {
-                print!("Номер мода (Ctrl+R + Enter - обновить): ");
+            let input_type = loop {
+                print!(
+                    "\
+                    -- Номер мода - активировать/деактивировать мод  |  \
+                    Ctrl+R + Enter - обновить\n\
+                    -- all - активировать всё  |  \
+                    none - деактивировать всё\n\
+                    Ввод: \
+                "
+                );
                 io::stdout().flush().unwrap();
 
                 input.clear();
@@ -212,45 +230,47 @@ extern "C" fn main(argc: i32, argv: *const *const i8) -> i32 {
                     return READ_ERR;
                 }
 
+                input.make_ascii_lowercase();
                 let trimmed = input.trim();
 
-                if trimmed == "\x12" {
-                    clear_screen();
-                    continue 'reload;
-                }
-
-                match trimmed.parse::<usize>() {
-                    Ok(num) if num >= 1 && num <= mod_paths.len() => break num - 1,
-                    Ok(_) => println!("Нужно число из диапазона!"),
-                    Err(_) => println!("Ошибка! Нужно ввести именно число. Попробуйте еще раз."),
+                match trimmed {
+                    "\x12" => {
+                        clear_screen();
+                        continue 'reload;
+                    }
+                    "all" => break InputType::All,
+                    "none" => break InputType::None,
+                    _ => match trimmed.parse::<usize>() {
+                        Ok(num) if num >= 1 && num <= mod_paths.len() => {
+                            break InputType::Idx(num - 1);
+                        }
+                        Ok(_) => println!("Нужно число из диапазона!"),
+                        Err(_) => {
+                            println!("Ошибка! Нужно ввести именно число. Попробуйте еще раз.")
+                        }
+                    },
                 }
             };
 
             let mut errors = Vec::new();
 
-            if actives[n] {
-                if let Err(e) = fs::remove_file(&dest_paths[n]) {
-                    errors.push(format!(
-                        "Не удалось удалить {}: {e}",
-                        dest_paths[n].display()
-                    ));
+            match input_type {
+                InputType::Idx(n) => {
+                    process_mod_idx(n, &actives, &mod_paths, &dest_paths, &sig_paths, &sig_path, &mut errors);
                 }
-                if let Err(e) = fs::remove_file(&sig_paths[n]) {
-                    errors.push(format!(
-                        "Не удалось удалить {}: {e}",
-                        sig_paths[n].display()
-                    ));
+                InputType::All => {
+                    for i in 0..mod_paths.len() {
+                        if !actives[i] {
+                            enable_mod(&mod_paths[i], &dest_paths[i], &sig_paths[i], &sig_path, &mut errors);
+                        }
+                    }
                 }
-            } else {
-                if let Err(e) = fs::copy(&mod_paths[n], &dest_paths[n]) {
-                    let name = mod_paths[n].file_name().unwrap_or(mod_paths[n].as_os_str());
-                    errors.push(format!(
-                        "Pak не скопировался в ~mods игры {}: {e}",
-                        name.display()
-                    ));
-                }
-                if let Err(e) = fs::copy(&sig_path, &sig_paths[n]) {
-                    errors.push(format!("Sig не скопировался в ~mods игры: {e}"));
+                InputType::None => {
+                    for i in 0..mod_paths.len() {
+                        if actives[i] {
+                            disable_mod(&dest_paths[i], &sig_paths[i], &mut errors);
+                        }
+                    }
                 }
             }
 
@@ -281,6 +301,59 @@ fn wait_for_exit() {
     print!("Нажмите Enter для выхода...");
     io::stdout().flush().unwrap();
     let _ = io::stdin().read(&mut [0u8]);
+}
+
+#[inline(always)]
+fn enable_mod(
+    mod_path: &Path,
+    dest_path: &Path,
+    sig_dest_path: &Path,
+    sig_path: &Path,
+    errors: &mut Vec<String>,
+) {
+    if let Err(e) = fs::copy(mod_path, dest_path) {
+        let name = mod_path.file_name().unwrap_or(mod_path.as_os_str());
+        errors.push(format!(
+            "Pak не скопировался в ~mods игры {}: {e}",
+            name.display()
+        ));
+    }
+    if let Err(e) = fs::copy(sig_path, &sig_dest_path) {
+        errors.push(format!("Sig не скопировался в ~mods игры: {e}"));
+    }
+}
+
+#[inline(always)]
+fn disable_mod(dest_path: &Path, sig_dest_path: &Path, errors: &mut Vec<String>) {
+    if let Err(e) = fs::remove_file(dest_path) {
+        errors.push(format!(
+            "Не удалось удалить {}: {e}",
+            dest_path.display()
+        ));
+    }
+    if let Err(e) = fs::remove_file(sig_dest_path) {
+        errors.push(format!(
+            "Не удалось удалить {}: {e}",
+            sig_dest_path.display()
+        ));
+    }
+}
+
+#[inline(always)]
+fn process_mod_idx(
+    idx: usize,
+    actives: &[bool],
+    mod_paths: &[PathBuf],
+    dest_paths: &[PathBuf],
+    sig_paths: &[PathBuf],
+    sig_path: &Path,
+    errors: &mut Vec<String>,
+) {
+    if actives[idx] {
+        disable_mod(&dest_paths[idx], &sig_paths[idx], errors);
+    } else {
+        enable_mod(&mod_paths[idx], &dest_paths[idx], &sig_paths[idx], sig_path, errors);
+    }
 }
 
 fn get_game_path(app_id: &str) -> Option<PathBuf> {
