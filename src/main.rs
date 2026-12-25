@@ -18,7 +18,6 @@ const NO_SIG: i32 = 5i32;
 const BAD_SIG: i32 = 6i32;
 const NO_MODS: i32 = 7i32;
 
-#[derive(PartialEq)]
 enum InputType {
     Idx(usize),
     All,
@@ -255,13 +254,29 @@ extern "C" fn main(argc: i32, argv: *const *const i8) -> i32 {
             let mut errors = Vec::new();
 
             match input_type {
-                InputType::Idx(n) => {
-                    process_mod_idx(n, &actives, &mod_paths, &dest_paths, &sig_paths, &sig_path, &mut errors);
+                InputType::Idx(idx) => {
+                    if actives[idx] {
+                        disable_mod(&dest_paths[idx], &sig_paths[idx], &mut errors);
+                    } else {
+                        enable_mod(
+                            &mod_paths[idx],
+                            &dest_paths[idx],
+                            &sig_paths[idx],
+                            &sig_path,
+                            &mut errors,
+                        );
+                    }
                 }
                 InputType::All => {
                     for i in 0..mod_paths.len() {
                         if !actives[i] {
-                            enable_mod(&mod_paths[i], &dest_paths[i], &sig_paths[i], &sig_path, &mut errors);
+                            enable_mod(
+                                &mod_paths[i],
+                                &dest_paths[i],
+                                &sig_paths[i],
+                                &sig_path,
+                                &mut errors,
+                            );
                         }
                     }
                 }
@@ -283,11 +298,13 @@ extern "C" fn main(argc: i32, argv: *const *const i8) -> i32 {
     }
 }
 
+#[inline(always)]
 fn is_pak(path: &Path) -> bool {
     path.extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("pak"))
 }
 
+#[inline(always)]
 fn file_len(path: &Path) -> Option<u64> {
     fs::metadata(path).ok().map(|m| m.len())
 }
@@ -303,7 +320,6 @@ fn wait_for_exit() {
     let _ = io::stdin().read(&mut [0u8]);
 }
 
-#[inline(always)]
 fn enable_mod(
     mod_path: &Path,
     dest_path: &Path,
@@ -323,36 +339,15 @@ fn enable_mod(
     }
 }
 
-#[inline(always)]
 fn disable_mod(dest_path: &Path, sig_dest_path: &Path, errors: &mut Vec<String>) {
     if let Err(e) = fs::remove_file(dest_path) {
-        errors.push(format!(
-            "Не удалось удалить {}: {e}",
-            dest_path.display()
-        ));
+        errors.push(format!("Не удалось удалить {}: {e}", dest_path.display()));
     }
     if let Err(e) = fs::remove_file(sig_dest_path) {
         errors.push(format!(
             "Не удалось удалить {}: {e}",
             sig_dest_path.display()
         ));
-    }
-}
-
-#[inline(always)]
-fn process_mod_idx(
-    idx: usize,
-    actives: &[bool],
-    mod_paths: &[PathBuf],
-    dest_paths: &[PathBuf],
-    sig_paths: &[PathBuf],
-    sig_path: &Path,
-    errors: &mut Vec<String>,
-) {
-    if actives[idx] {
-        disable_mod(&dest_paths[idx], &sig_paths[idx], errors);
-    } else {
-        enable_mod(&mod_paths[idx], &dest_paths[idx], &sig_paths[idx], sig_path, errors);
     }
 }
 
