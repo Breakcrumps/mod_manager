@@ -182,6 +182,12 @@ extern "C" fn main(argc: i32, argv: *const *const i8) -> i32 {
             return NO_MODS;
         }
 
+        mod_paths.sort_by_cached_key(|p| {
+            p.file_name()
+                .unwrap_or_default()
+                .to_ascii_lowercase()
+        });
+
         let mut actives = Vec::with_capacity(mod_paths.len());
         let mut dest_paths = Vec::with_capacity(mod_paths.len());
         let mut sig_paths = Vec::with_capacity(mod_paths.len());
