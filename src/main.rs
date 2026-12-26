@@ -1,9 +1,10 @@
 #![no_main]
 
 use std::ffi::CStr;
-use std::io::{self, Read, Write};
+use std::io::{self, Read, Write as _};
 use std::path::{Path, PathBuf};
-use std::{fs, path};
+use std::{fs};
+use std::fmt::{Write};
 use winreg::RegKey;
 use winreg::enums::HKEY_CURRENT_USER;
 
@@ -11,12 +12,13 @@ const APP_ID: &str = "1384160";
 const DEFAULT_PATH: &str = r"C:\Program Files (x86)\Steam\steamapps\common\GUILTY GEAR STRIVE";
 
 const READ_ERR: i32 = 1i32;
-const MOD_FOLDER_CREAT_ERR: i32 = 2i32;
-const NO_PAKS_FOLDER: i32 = 3i32;
-const GAME_MOD_FOLDER_CREAT_ERR: i32 = 4i32;
-const NO_SIG: i32 = 5i32;
-const BAD_SIG: i32 = 6i32;
-const NO_MODS: i32 = 7i32;
+const INVALID_ARG: i32 = 2i32;
+const MOD_FOLDER_CREAT_ERR: i32 = 3i32;
+const NO_PAKS_FOLDER: i32 = 4i32;
+const GAME_MOD_FOLDER_CREAT_ERR: i32 = 5i32;
+const NO_SIG: i32 = 6i32;
+const BAD_SIG: i32 = 7i32;
+const NO_MODS: i32 = 8i32;
 
 enum InputType {
     Idx(usize),
@@ -32,10 +34,9 @@ extern "C" fn main(argc: i32, argv: *const *const i8) -> i32 {
         let arg1 = unsafe { CStr::from_ptr(*argv.add(1)) };
         match arg1.to_str() {
             Ok(s) => Path::new(s),
-            Err(_) => return 1,
+            Err(_) => return INVALID_ARG,
         }
     };
-    let src_path = path::absolute(src_folder).unwrap_or_else(|_| src_folder.to_path_buf());
 
     if !src_folder.exists() {
         println!(
@@ -130,9 +131,12 @@ extern "C" fn main(argc: i32, argv: *const *const i8) -> i32 {
         return BAD_SIG;
     }
 
-    'reload: loop {
-        let mut mod_paths = Vec::new();
+    let mut errors = String::new();
+    let mut mod_paths = Vec::new();
+    let mut input = [0u8; 64];
 
+    'reload: loop {
+        mod_paths.clear();
         if let Ok(entries) = fs::read_dir(src_folder) {
             for entry in entries.flatten() {
                 let path = entry.path();
@@ -175,7 +179,7 @@ extern "C" fn main(argc: i32, argv: *const *const i8) -> i32 {
         if mod_paths.is_empty() {
             println!(
                 "-- Нет модов ни в игре, ни в менеджере.\n  -- Папка менеджера: {}\n  -- Папка игры: {}",
-                src_path.display(),
+                src_folder.display(),
                 dest_folder.display()
             );
             wait_for_exit();
@@ -191,9 +195,8 @@ extern "C" fn main(argc: i32, argv: *const *const i8) -> i32 {
         let mut actives = Vec::with_capacity(mod_paths.len());
         let mut dest_paths = Vec::with_capacity(mod_paths.len());
         let mut sig_paths = Vec::with_capacity(mod_paths.len());
-        let mut input = String::new();
 
-        loop {
+        'inner: loop {
             actives.clear();
             dest_paths.clear();
             sig_paths.clear();
@@ -230,34 +233,40 @@ extern "C" fn main(argc: i32, argv: *const *const i8) -> i32 {
                 );
                 io::stdout().flush().unwrap();
 
-                input.clear();
-                if io::stdin().read_line(&mut input).is_err() {
-                    return READ_ERR;
+                let n = match io::stdin().read(&mut input) {
+                    Ok(0) => return 0,
+                    Ok(n) => n,
+                    Err(_) => return READ_ERR,
+                };
+
+                let trimmed = input[..n].trim_ascii();
+
+                if trimmed == b"\x12" {
+                    clear_screen();
+                    continue 'reload;
                 }
-
-                input.make_ascii_lowercase();
-                let trimmed = input.trim();
-
-                match trimmed {
-                    "\x12" => {
-                        clear_screen();
-                        continue 'reload;
+                if trimmed.eq_ignore_ascii_case(b"all") {
+                    break InputType::All;
+                }
+                if trimmed.eq_ignore_ascii_case(b"none") {
+                    break InputType::None;
+                }
+                match str::from_utf8(&trimmed).ok().and_then(|s| s.parse::<usize>().ok()) {
+                    Some(num) if num >= 1 && num <= mod_paths.len() => {
+                        break InputType::Idx(num - 1);
                     }
-                    "all" => break InputType::All,
-                    "none" => break InputType::None,
-                    _ => match trimmed.parse::<usize>() {
-                        Ok(num) if num >= 1 && num <= mod_paths.len() => {
-                            break InputType::Idx(num - 1);
-                        }
-                        Ok(_) => println!("Нужно число из диапазона!"),
-                        Err(_) => {
-                            println!("Ошибка! Нужно ввести именно число. Попробуйте еще раз.")
-                        }
+                    Some(_) => {
+                        clear_screen();
+                        println!("Нужен номер из диапазона!");
+                        continue 'inner;
                     },
+                    None => {
+                        clear_screen();
+                        println!("Ошибка! Нужно ввести именно номер. Попробуйте еще раз.");
+                        continue 'inner;
+                    }
                 }
             };
-
-            let mut errors = Vec::new();
 
             match input_type {
                 InputType::Idx(idx) => {
@@ -297,25 +306,23 @@ extern "C" fn main(argc: i32, argv: *const *const i8) -> i32 {
 
             clear_screen();
 
-            for err in errors {
-                eprintln!("{err}");
+            if !errors.is_empty() {
+                eprintln!("{errors}");
+                errors.clear();
             }
         }
     }
 }
 
-#[inline(always)]
 fn is_pak(path: &Path) -> bool {
     path.extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("pak"))
 }
 
-#[inline(always)]
 fn file_len(path: &Path) -> Option<u64> {
     fs::metadata(path).ok().map(|m| m.len())
 }
 
-#[inline(always)]
 fn clear_screen() {
     println!("\x1b[2J\x1b[1;1H");
 }
@@ -331,29 +338,32 @@ fn enable_mod(
     dest_path: &Path,
     sig_dest_path: &Path,
     sig_path: &Path,
-    errors: &mut Vec<String>,
+    errors: &mut String,
 ) {
     if let Err(e) = fs::copy(mod_path, dest_path) {
         let name = mod_path.file_name().unwrap_or(mod_path.as_os_str());
-        errors.push(format!(
+        let _ = writeln!(
+            errors,
             "Pak не скопировался в ~mods игры {}: {e}",
             name.display()
-        ));
+        );
+        return;
     }
     if let Err(e) = fs::copy(sig_path, &sig_dest_path) {
-        errors.push(format!("Sig не скопировался в ~mods игры: {e}"));
+        let _ = writeln!(errors, "Sig не скопировался в ~mods игры: {e}");
     }
 }
 
-fn disable_mod(dest_path: &Path, sig_dest_path: &Path, errors: &mut Vec<String>) {
+fn disable_mod(dest_path: &Path, sig_dest_path: &Path, errors: &mut String) {
     if let Err(e) = fs::remove_file(dest_path) {
-        errors.push(format!("Не удалось удалить {}: {e}", dest_path.display()));
+        let _ = writeln!(errors, "Не удалось удалить {}: {e}", dest_path.display());
     }
     if let Err(e) = fs::remove_file(sig_dest_path) {
-        errors.push(format!(
+        let _ = writeln!(
+            errors,
             "Не удалось удалить {}: {e}",
             sig_dest_path.display()
-        ));
+        );
     }
 }
 
@@ -372,7 +382,7 @@ fn get_game_path(app_id: &str) -> Option<PathBuf> {
             if trimmed.starts_with("\"path\"")
                 && let Some(raw_path) = trimmed.split('"').nth(3)
             {
-                let clean_path = raw_path.replace("\\\\", "\\");
+                let clean_path = raw_path.replace(r"\\", r"\");
                 library_paths.push(PathBuf::from(clean_path));
             }
         }
