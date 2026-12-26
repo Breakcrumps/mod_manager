@@ -33,7 +33,8 @@ unsafe extern "system" {
     fn SetConsoleMode(hConsoleHandle: *mut core::ffi::c_void, dwMode: u32) -> i32;
 }
 
-fn enable_ansi() {
+#[unsafe(no_mangle)]
+extern "C" fn main(argc: i32, argv: *const *const i8) -> i32 {
     const STD_OUTPUT_HANDLE: u32 = -11i32 as u32;
     const ENABLE_PROCESSED_OUTPUT: u32 = 0x0001;
     const ENABLE_VIRTUAL_TERMINAL_PROCESSING: u32 = 0x0004;
@@ -47,13 +48,7 @@ fn enable_ansi() {
             );
         }
     }
-}
 
-
-#[unsafe(no_mangle)]
-extern "C" fn main(argc: i32, argv: *const *const i8) -> i32 {
-    enable_ansi();
-    
     let src_folder = if argc < 2 {
         Path::new("./mods")
     } else {
