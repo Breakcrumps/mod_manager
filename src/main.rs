@@ -35,12 +35,16 @@ unsafe extern "system" {
 
 fn enable_ansi() {
     const STD_OUTPUT_HANDLE: u32 = -11i32 as u32;
-    const ENABLE_VIRTUAL_TERMINAL_PROCESSING: u32 = 0x0004u32;
+    const ENABLE_PROCESSED_OUTPUT: u32 = 0x0001;
+    const ENABLE_VIRTUAL_TERMINAL_PROCESSING: u32 = 0x0004;
     unsafe {
         let handle = GetStdHandle(STD_OUTPUT_HANDLE);
-        let mut mode = 0u32;
-        if GetConsoleMode(handle, &mut mode) != 0i32 {
-            SetConsoleMode(handle, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING);
+        let mut mode = 0;
+        if GetConsoleMode(handle, &mut mode) != 0 {
+            SetConsoleMode(
+                handle,
+                mode | ENABLE_PROCESSED_OUTPUT | ENABLE_VIRTUAL_TERMINAL_PROCESSING,
+            );
         }
     }
 }
