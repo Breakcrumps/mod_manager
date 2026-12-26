@@ -1,10 +1,10 @@
 #![no_main]
 
 use std::ffi::CStr;
+use std::fmt::Write;
+use std::fs;
 use std::io::{self, Read, Write as _};
 use std::path::{Path, PathBuf};
-use std::{fs};
-use std::fmt::{Write};
 use winreg::RegKey;
 use winreg::enums::HKEY_CURRENT_USER;
 
@@ -133,10 +133,17 @@ extern "C" fn main(argc: i32, argv: *const *const i8) -> i32 {
 
     let mut errors = String::new();
     let mut mod_paths = Vec::new();
+    let mut actives = Vec::new();
+    let mut dest_paths = Vec::new();
+    let mut sig_paths = Vec::new();
     let mut input = [0u8; 64];
 
-    'reload: loop {
+    'main_loop: loop {
         mod_paths.clear();
+        actives.clear();
+        dest_paths.clear();
+        sig_paths.clear();
+
         if let Ok(entries) = fs::read_dir(src_folder) {
             for entry in entries.flatten() {
                 let path = entry.path();
@@ -186,130 +193,120 @@ extern "C" fn main(argc: i32, argv: *const *const i8) -> i32 {
             return NO_MODS;
         }
 
-        mod_paths.sort_by_cached_key(|p| {
-            p.file_name()
-                .unwrap_or_default()
-                .to_ascii_lowercase()
-        });
+        mod_paths.sort_by_cached_key(|p| p.file_name().unwrap_or_default().to_ascii_lowercase());
 
-        let mut actives = Vec::with_capacity(mod_paths.len());
-        let mut dest_paths = Vec::with_capacity(mod_paths.len());
-        let mut sig_paths = Vec::with_capacity(mod_paths.len());
+        for (i, mod_path) in mod_paths.iter().enumerate() {
+            let file_name = mod_path.file_name().unwrap();
+            let dest_p = dest_folder.join(file_name);
+            let sig_p = dest_folder.join(mod_path.with_extension("sig").file_name().unwrap());
 
-        'inner: loop {
-            actives.clear();
-            dest_paths.clear();
-            sig_paths.clear();
+            let active =
+                dest_p.is_file() && sig_p.is_file() && file_len(&dest_p) == file_len(mod_path);
 
-            for (i, mod_path) in mod_paths.iter().enumerate() {
-                let file_name = mod_path.file_name().unwrap();
-                let dest_p = dest_folder.join(file_name);
-                let sig_p = dest_folder.join(mod_path.with_extension("sig").file_name().unwrap());
+            let status = if active {
+                "\x1b[32mАктивен\x1b[0m"
+            } else {
+                "\x1b[90mНеактивен\x1b[0m"
+            };
+            println!("{}. {} --- {status}", i + 1, file_name.display());
 
-                let active =
-                    dest_p.is_file() && sig_p.is_file() && file_len(&dest_p) == file_len(mod_path);
+            actives.push(active);
+            dest_paths.push(dest_p);
+            sig_paths.push(sig_p);
+        }
 
-                let status = if active {
-                    "\x1b[32mАктивен\x1b[0m"
-                } else {
-                    "\x1b[90mНеактивен\x1b[0m"
-                };
-                println!("{}. {} --- {status}", i + 1, file_name.display());
+        let input_type = loop {
+            print!(
+                "\
+                -- Номер мода - активировать/деактивировать мод  |  \
+                Enter - обновить\n\
+                -- all - активировать всё  |  \
+                none - деактивировать всё\n\
+                Ввод: \
+            "
+            );
+            io::stdout().flush().unwrap();
 
-                actives.push(active);
-                dest_paths.push(dest_p);
-                sig_paths.push(sig_p);
-            }
-
-            let input_type = loop {
-                print!(
-                    "\
-                    -- Номер мода - активировать/деактивировать мод  |  \
-                    Ctrl+R + Enter - обновить\n\
-                    -- all - активировать всё  |  \
-                    none - деактивировать всё\n\
-                    Ввод: \
-                "
-                );
-                io::stdout().flush().unwrap();
-
-                let n = match io::stdin().read(&mut input) {
-                    Ok(0) => return 0,
-                    Ok(n) => n,
-                    Err(_) => return READ_ERR,
-                };
-
-                let trimmed = input[..n].trim_ascii();
-
-                if trimmed == b"\x12" {
-                    clear_screen();
-                    continue 'reload;
-                }
-                if trimmed.eq_ignore_ascii_case(b"all") {
-                    break InputType::All;
-                }
-                if trimmed.eq_ignore_ascii_case(b"none") {
-                    break InputType::None;
-                }
-                match str::from_utf8(&trimmed).ok().and_then(|s| s.parse::<usize>().ok()) {
-                    Some(num) if num >= 1 && num <= mod_paths.len() => {
-                        break InputType::Idx(num - 1);
-                    }
-                    Some(_) => {
-                        clear_screen();
-                        println!("Нужен номер из диапазона!");
-                        continue 'inner;
-                    },
-                    None => {
-                        clear_screen();
-                        println!("Ошибка! Нужно ввести именно номер. Попробуйте еще раз.");
-                        continue 'inner;
-                    }
-                }
+            let n = match io::stdin().read(&mut input) {
+                Ok(0) => return 0,
+                Ok(n) => n,
+                Err(_) => return READ_ERR,
             };
 
-            match input_type {
-                InputType::Idx(idx) => {
-                    if actives[idx] {
-                        disable_mod(&dest_paths[idx], &sig_paths[idx], &mut errors);
-                    } else {
+            let trimmed = input[..n].trim_ascii();
+            if trimmed.is_empty() {
+                clear_screen();
+                continue 'main_loop;
+            }
+
+            if trimmed.eq_ignore_ascii_case(b"all") {
+                break InputType::All;
+            }
+            if trimmed.eq_ignore_ascii_case(b"none") {
+                break InputType::None;
+            }
+
+            match str::from_utf8(trimmed)
+                .ok()
+                .and_then(|s| s.parse::<usize>().ok())
+            {
+                Some(num) if num >= 1 && num <= mod_paths.len() => {
+                    break InputType::Idx(num - 1);
+                }
+                Some(_) => {
+                    clear_screen();
+                    println!("Нужен номер из диапазона!");
+                    continue 'main_loop;
+                }
+                None => {
+                    clear_screen();
+                    println!("Нужно ввести именно номер!");
+                    continue 'main_loop;
+                }
+            }
+        };
+
+        match input_type {
+            InputType::Idx(idx) => {
+                if actives[idx] {
+                    disable_mod(&dest_paths[idx], &sig_paths[idx], &mut errors);
+                } else {
+                    enable_mod(
+                        &mod_paths[idx],
+                        &dest_paths[idx],
+                        &sig_paths[idx],
+                        &sig_path,
+                        &mut errors,
+                    );
+                }
+            }
+            InputType::All => {
+                for i in 0..mod_paths.len() {
+                    if !actives[i] {
                         enable_mod(
-                            &mod_paths[idx],
-                            &dest_paths[idx],
-                            &sig_paths[idx],
+                            &mod_paths[i],
+                            &dest_paths[i],
+                            &sig_paths[i],
                             &sig_path,
                             &mut errors,
                         );
                     }
                 }
-                InputType::All => {
-                    for i in 0..mod_paths.len() {
-                        if !actives[i] {
-                            enable_mod(
-                                &mod_paths[i],
-                                &dest_paths[i],
-                                &sig_paths[i],
-                                &sig_path,
-                                &mut errors,
-                            );
-                        }
-                    }
-                }
-                InputType::None => {
-                    for i in 0..mod_paths.len() {
-                        if actives[i] {
-                            disable_mod(&dest_paths[i], &sig_paths[i], &mut errors);
-                        }
+            }
+            InputType::None => {
+                for i in 0..mod_paths.len() {
+                    if actives[i] {
+                        disable_mod(&dest_paths[i], &sig_paths[i], &mut errors);
                     }
                 }
             }
+        }
 
-            clear_screen();
+        clear_screen();
 
-            if !errors.is_empty() {
-                eprintln!("{errors}");
-                errors.clear();
-            }
+        if !errors.is_empty() {
+            eprintln!("{errors}");
+            errors.clear();
         }
     }
 }
