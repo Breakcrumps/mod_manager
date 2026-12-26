@@ -21,7 +21,7 @@ const BAD_SIG: i32 = 7i32;
 const NO_MODS: i32 = 8i32;
 
 enum InputType {
-    Idx(usize),
+    Indices,
     All,
     None,
 }
@@ -157,13 +157,15 @@ extern "C" fn main(argc: i32, argv: *const *const i8) -> i32 {
     let mut actives = Vec::new();
     let mut dest_paths = Vec::new();
     let mut sig_paths = Vec::new();
-    let mut input = [0u8; 64];
+    let mut input = [0u8; 512];
+    let mut indices = Vec::new();
 
     'main_loop: loop {
         mod_paths.clear();
         actives.clear();
         dest_paths.clear();
         sig_paths.clear();
+        indices.clear();
 
         if let Ok(entries) = fs::read_dir(src_folder) {
             for entry in entries.flatten() {
@@ -267,38 +269,56 @@ extern "C" fn main(argc: i32, argv: *const *const i8) -> i32 {
                 break InputType::None;
             }
 
-            match str::from_utf8(trimmed)
-                .ok()
-                .and_then(|s| s.parse::<usize>().ok())
-            {
-                Some(num) if num >= 1 && num <= mod_paths.len() => {
-                    break InputType::Idx(num - 1);
+            let Ok(text) = str::from_utf8(trimmed) else {
+                clear_screen();
+                println!("Нужно ввести именно номер!");
+                continue 'main_loop;
+            };
+
+            let mut first = true;
+            for part in text.split_whitespace() {
+                match part.parse::<usize>() {
+                    Ok(num) if num >= 1 && num <= mod_paths.len() => {
+                        let idx = num - 1;
+                        if !indices.contains(&idx) {
+                            indices.push(idx);
+                        }
+                    }
+                    Ok(_) => {
+                        clear_screen();
+                        println!("Нужен номер из диапазона!");
+                        if first {
+                            continue 'main_loop;
+                        }
+                    }
+                    Err(_) => {
+                        clear_screen();
+                        println!("Нужно ввести именно номер!");
+                        if first {
+                            continue 'main_loop;
+                        }
+                    }
                 }
-                Some(_) => {
-                    clear_screen();
-                    println!("Нужен номер из диапазона!");
-                    continue 'main_loop;
-                }
-                None => {
-                    clear_screen();
-                    println!("Нужно ввести именно номер!");
-                    continue 'main_loop;
-                }
+                first = false;
             }
+
+            break InputType::Indices;
         };
 
         match input_type {
-            InputType::Idx(idx) => {
-                if actives[idx] {
-                    disable_mod(&dest_paths[idx], &sig_paths[idx], &mut errors);
-                } else {
-                    enable_mod(
-                        &mod_paths[idx],
-                        &dest_paths[idx],
-                        &sig_paths[idx],
-                        &sig_path,
-                        &mut errors,
-                    );
+            InputType::Indices => {
+                for &idx in &indices {
+                    if actives[idx] {
+                        disable_mod(&dest_paths[idx], &sig_paths[idx], &mut errors);
+                    } else {
+                        enable_mod(
+                            &mod_paths[idx],
+                            &dest_paths[idx],
+                            &sig_paths[idx],
+                            &sig_path,
+                            &mut errors,
+                        );
+                    }
                 }
             }
             InputType::All => {
