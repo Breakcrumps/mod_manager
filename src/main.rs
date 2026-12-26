@@ -26,8 +26,30 @@ enum InputType {
     None,
 }
 
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn GetStdHandle(nStdHandle: u32) -> *mut core::ffi::c_void;
+    fn GetConsoleMode(hConsoleHandle: *mut core::ffi::c_void, lpMode: *mut u32) -> i32;
+    fn SetConsoleMode(hConsoleHandle: *mut core::ffi::c_void, dwMode: u32) -> i32;
+}
+
+fn enable_ansi() {
+    const STD_OUTPUT_HANDLE: u32 = -11i32 as u32;
+    const ENABLE_VIRTUAL_TERMINAL_PROCESSING: u32 = 0x0004u32;
+    unsafe {
+        let handle = GetStdHandle(STD_OUTPUT_HANDLE);
+        let mut mode = 0u32;
+        if GetConsoleMode(handle, &mut mode) != 0i32 {
+            SetConsoleMode(handle, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING);
+        }
+    }
+}
+
+
 #[unsafe(no_mangle)]
 extern "C" fn main(argc: i32, argv: *const *const i8) -> i32 {
+    enable_ansi();
+    
     let src_folder = if argc < 2 {
         Path::new("./mods")
     } else {
